@@ -1,0 +1,153 @@
+# CMAPSS Turbofan Engine Predictive Maintenance
+
+**Predicting Remaining Useful Life (RUL) of turbofan engines using sensor data, sliding-window feature engineering, and gradient boosting.**  
+RMSE: **53.20 cycles** | RUL < 30 RMSE: **23.83 cycles** | 249 engines, 178 features
+
+---
+
+## Project Background
+
+Predictive maintenance uses sensor data to forecast when equipment will fail, enabling repairs to be scheduled *before* failure occurs. For airlines, unplanned engine failures cause emergency landings, multi-million-dollar disruptions, and safety risks. A reliable RUL prediction model converts surprise failures into scheduled maintenance — saving costs, improving safety, and reducing aircraft downtime.
+
+## Dataset
+
+**NASA CMAPSS FD001** — simulated turbofan engine degradation data.
+
+| Property | Value |
+|---|---|
+| Engines | 249 (train: #1–#200, test: #201–#249) |
+| Total rows | 61,249 (before windowing) |
+| Sensors | 21 (temperatures, pressures, speeds, ratios, flows) |
+| Operational settings | 3 (1 constant, dropped) |
+| Cycles per engine | 164–543 (avg ~246) |
+| Target | Remaining Useful Life (cycles) |
+
+## Technical Approach
+
+### Feature Engineering (4 iterations)
+
+| Stage | Features | New Category | RMSE (RF) |
+|---|---|---|---|
+| v1 | 60 | mean, std, slope | 59.36 |
+| v2 | 80 | half-window diff (degradation acceleration) | 58.68 |
+| v3 | 140 | crest factor, skewness, kurtosis (anomaly spikes) | 56.80 |
+| v4 | **178** | cross-sensor ratios & diffs (physical relationships) | 55.72 |
+
+**Window**: 30 cycles, stride 1. Each window produces statistics over 20 sensors.
+
+### Model Evolution
+
+| Model | Features | Test RMSE | RUL<30 RMSE | Improvement |
+|---|---|---|---|---|
+| Random Forest | 60 | 59.36 | 27.21 | baseline |
+| Random Forest | 178 | 55.72 | 23.58 | +6.1% |
+| **XGBoost** | **178** | **53.20** | **23.83** | **+10.4%** |
+
+XGBoost params: `n_estimators=100, max_depth=6, learning_rate=0.1`
+
+### Cross-Validation
+
+GroupKFold (3 folds, grouped by engine ID): CV RMSE = 58.09 ± 3.78. Hold-out test RMSE (53.20) is consistent with CV range.
+
+## Key Findings
+
+### 1. Cross-sensor features dominate importance
+**50.2%** of total feature importance comes from 38 cross-sensor ratios and differences. The top 3 overall features are all cross-pair features:
+
+| Rank | Feature | Physical Meaning | Importance |
+|---|---|---|---|
+| 1 | `Tdiff_HPCLPC_ratio` | HPC-LPC temperature differential ratio | 0.138 |
+| 2 | `Tratio_HPCLPC_ratio` | HPC/LPC temperature ratio | 0.124 |
+| 3 | `Ncratio_corefan_diff` | Corrected core/fan speed ratio diff | 0.087 |
+
+**Degradation changes the relationships *between* sensors, not just individual readings.**
+
+### 2. Crest factor is the #2 single-sensor feature category
+Peak-to-mean ratio (16.5% importance) outperforms standard deviation (12.2%), capturing transient anomaly spikes that simple dispersion measures miss.
+
+### 3. Sensor s13 (corrected fan speed) is the most informative sensor
+Its skewness (#1), kurtosis (#1), diff (#1), and crest factor (#2) all rank at the top of their categories. Fan speed distribution shape changes are the strongest single-sensor degradation signal.
+
+### 4. Model is most accurate where it matters most
+RUL < 30 RMSE is only 23.83 cycles — the model is reliable precisely in the zone where maintenance decisions are made.
+
+## Business Value Snapshot
+
+See [`CMAPSS_BUSINESS_VALUE.md`](CMAPSS_BUSINESS_VALUE.md) for full analysis.
+
+For a 100-engine airline fleet, the model can reduce annual maintenance costs by **30–42%** ($30M–$97M/year) by converting emergency repairs into scheduled maintenance, optimizing parts inventory, and reducing unscheduled aircraft downtime.
+
+| Alert Zone | RUL Range | Action |
+|---|---|---|
+| Green | > 100 | Monitor trends only, no alerts |
+| Yellow | 30–100 | Pre-position spare parts, plan borescope inspection |
+| Red | < 30 | Trigger work order, schedule maintenance |
+| Critical | < 10 | Push notification to duty manager, immediate action |
+
+## Repository Structure
+
+```
+├── README.md
+├── CMAPSS_SUMMARY.md
+├── CMAPSS_BUSINESS_VALUE.md
+├── requirements.txt
+├── data/
+│   ├── train_set.csv              # Raw training data (249 engines)
+│   └── test_set.csv               # Raw test data
+├── scripts/
+│   ├── 01_eda.py                  # Exploratory data analysis
+│   ├── 02_feature_engineering.py  # Sliding window feature extraction
+│   ├── 03_rf_baseline.py          # Random Forest baseline
+│   ├── 04_cross_validation.py     # GroupKFold cross-validation
+│   ├── 05_xgboost_final.py        # XGBoost + grid search
+│   ├── 06_test_verify.py          # Test set verification
+│   └── compare/                   # Feature version comparison scripts
+│       ├── feature_v1_v2.py
+│       ├── feature_v1_v3.py
+│       └── feature_v3_v4.py
+└── output/
+    └── cmapss_rf_analysis.png     # Residual analysis plot
+```
+
+> Feature CSV files (`cmapss_features*.csv`) are generated by running the scripts and excluded from git due to size (~180 MB).
+
+## How to Run
+
+All commands are run from the project root directory.
+
+### Environment
+
+```bash
+pip install -r requirements.txt
+```
+
+### Quick Start
+
+```bash
+# 1. Feature engineering (generates output/cmapss_features_v4.csv)
+python scripts/02_feature_engineering.py
+
+# 2. Train XGBoost with grid search
+python scripts/05_xgboost_final.py
+
+# 3. Verify on test set
+python scripts/06_test_verify.py
+```
+
+### Requirements
+
+- Python ≥ 3.9
+- pandas, numpy, scikit-learn, xgboost, matplotlib
+- 4 GB RAM minimum (feature matrix ~40 MB)
+
+## Limitations & Next Steps
+
+- **Single operating regime** (FD001) — generalizability should be tested on FD002–FD004 (multi-condition datasets)
+- **No maintenance reset logic** — the model assumes continuous degradation; real engines are repaired
+- **Sensor-only features** — integrating maintenance logs, oil analysis, and borescope images could further improve accuracy
+- **Point predictions only** — adding prediction intervals (quantile regression) would better support risk-aware decision making
+
+## References
+
+- Saxena, A., et al. "Damage propagation modeling for aircraft engine run-to-failure simulation." *PHM Society Conference*, 2008.
+- NASA Prognostics Center of Excellence — CMAPSS dataset documentation

@@ -1,0 +1,24 @@
+# Feature CSV files (生成物, 体积大)
+output/cmapss_features*.csv
+
+# Output images from EDA
+output/engine1_sensors.png
+output/rul_distribution.png
+output/key_sensors_eng1_5.png
+
+# Python
+__pycache__/
+*.py[cod]
+*.so
+
+# IDE
+.vscode/
+.idea/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# OS
+.DS_Store
+Thumbs.db
